@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Console\Commands\ReceiveEmail;
 use App\Mail\ForwardEmail;
 use App\Models\Alias;
 use App\Models\AliasRecipient;
@@ -668,6 +669,55 @@ class ReceiveEmailTest extends TestCase
         Mail::assertQueued(ForwardEmail::class, function ($mail) {
             return $mail->hasTo($this->user->email);
         });
+    }
+
+    #[Test]
+    public function it_detects_username_addressed_on_shared_domain()
+    {
+        $this->createUser('kaktus');
+
+        config(['mailflusher.admin_username' => 'kaktus']);
+
+        // The bounce path calls exit(1), which would kill PHPUnit, so the guard predicate is tested directly.
+        $isUsernameOnSharedDomain = function (string $localPart, string $domain): bool {
+            return (function () use ($localPart, $domain) {
+                $this->inboundAlias = ['local_part' => $localPart, 'domain' => $domain];
+
+                return $this->isUsernameOnSharedDomain();
+            })->call(new ReceiveEmail);
+        };
+
+        $this->assertTrue($isUsernameOnSharedDomain('mrunknown', 'mailflusher.com'));
+        $this->assertTrue($isUsernameOnSharedDomain('mrunknown', 'flushed.com'));
+        $this->assertFalse($isUsernameOnSharedDomain('kaktus', 'mailflusher.com'));
+        $this->assertFalse($isUsernameOnSharedDomain('ebay', 'mailflusher.com'));
+        $this->assertFalse($isUsernameOnSharedDomain('mrunknown', 'mrunknown.mailflusher.com'));
+        $this->assertFalse($isUsernameOnSharedDomain('mrunknown', 'example.com'));
+    }
+
+    #[Test]
+    public function it_forwards_email_to_admins_own_username_on_root_domain()
+    {
+        Mail::fake();
+
+        config(['mailflusher.admin_username' => 'mrunknown']);
+
+        $this->artisan(
+            'mailflusher:receive-email',
+            [
+                'file' => base_path('tests/emails/email_admin.eml'),
+                '--sender' => 'will@anonaddy.com',
+                '--recipient' => ['mrunknown@flushed.com'],
+                '--local_part' => ['mrunknown'],
+                '--extension' => [''],
+                '--domain' => ['flushed.com'],
+                '--size' => '1346',
+            ]
+        )->assertExitCode(0);
+
+        $this->assertEquals(1, $this->user->aliases()->where('email', 'mrunknown@flushed.com')->count());
+
+        Mail::assertQueued(ForwardEmail::class);
     }
 
     #[Test]

@@ -28,6 +28,7 @@ try {
             'MAILFLUSHER_ALL_DOMAINS',
             'MAILFLUSHER_SECRET',
             'MAILFLUSHER_ADMIN_USERNAME',
+            'POSTFIX_EXTERNAL_DOMAINS',
         ])
         ->make();
 
@@ -79,6 +80,7 @@ try {
     define('ACTION_REJECT', $_ENV['ACTION_REJECT'] ?? '552 5.2.2 User over quota');
     define('ACTION_DEFER', $_ENV['ACTION_DEFER'] ?? '452 4.2.2 User over quota');
     define('ACTION_DEFER_NEW', $_ENV['ACTION_DEFER_NEW'] ?? '450 4.2.1 User over quota');
+    define('ACTION_USERNAME_ON_SHARED_DOMAIN', $_ENV['ACTION_USERNAME_ON_SHARED_DOMAIN'] ?? '550 5.1.1 Address does not exist. Username aliases use the format alias@username.domain');
 
     $args = getArgs();
 
@@ -107,6 +109,13 @@ try {
 
     // $senderEmail = strtolower($args['sender']);
     [$aliasLocalPart, $aliasDomain] = explode('@', $aliasEmail);
+
+    // Domains served by other apps on this Postfix instance bypass MailFlusher's policy entirely.
+    $externalDomains = array_filter(array_map('trim', explode(',', $_ENV['POSTFIX_EXTERNAL_DOMAINS'] ?? '')));
+    if (in_array($aliasDomain, $externalDomains, true)) {
+        sendAction('DUNNO');
+        exit(0);
+    }
 
     if (! mb_check_encoding($aliasLocalPart, 'ASCII')) {
         sendAction(ACTION_NON_ASCII);
@@ -186,8 +195,13 @@ try {
     $noAliasExists = is_null($aliasActionQuery);
 
     if ($noAliasExists && $aliasHasSharedDomain) {
-        // If admin username is set and the domain matches the primary domain, allow catch-all for admin
-        if ($adminUsername && $aliasDomain === ($allDomains[0] ?? null)) {
+        $aliasBaseLocalPart = before($aliasLocalPart, '+');
+
+        // <username>@<shared-domain> is a misaddressed username alias, reject it instead of letting the admin catch-all take it
+        if ($aliasBaseLocalPart !== strtolower((string) $adminUsername) && Database::table('usernames')->where('username', $aliasBaseLocalPart)->exists()) {
+            sendAction(ACTION_USERNAME_ON_SHARED_DOMAIN);
+        } elseif ($adminUsername && $aliasDomain === ($allDomains[0] ?? null)) {
+            // If admin username is set and the domain matches the primary domain, allow catch-all for admin
             $adminCatchAll = Database::table('usernames')
                 ->leftJoin('users', 'usernames.user_id', '=', 'users.id')
                 ->where('usernames.username', $adminUsername)

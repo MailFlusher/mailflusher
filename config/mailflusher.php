@@ -463,9 +463,15 @@ return [
     | be overridden via .env: set to a comma-separated list or the path to a PHP
     | file that returns an array (absolute path, or path relative to project base).
     |
+    | MAILFLUSHER_BLACKLIST is additive: its entries are merged into the default
+    | blacklist so an override can never drop reserved names like mx or www.
+    |
     */
 
-    'blacklist' => $resolveList('MAILFLUSHER_BLACKLIST', __DIR__.'/lists/blacklist.php'),
+    'blacklist' => array_values(array_unique(array_merge(
+        require __DIR__.'/lists/blacklist.php',
+        $resolveList('MAILFLUSHER_BLACKLIST', __DIR__.'/lists/blacklist.php'),
+    ))),
     'male_first_names' => $resolveList('MAILFLUSHER_MALE_FIRST_NAMES', __DIR__.'/lists/male_first.php'),
     'female_first_names' => $resolveList('MAILFLUSHER_FEMALE_FIRST_NAMES', __DIR__.'/lists/female_first.php'),
     'surnames' => $resolveList('MAILFLUSHER_SURNAMES', __DIR__.'/lists/surnames.php'),

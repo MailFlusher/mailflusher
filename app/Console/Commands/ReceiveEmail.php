@@ -189,6 +189,13 @@ class ReceiveEmail extends Command
                         }
                     }
 
+                    // Mail to <username>@<shared-domain> is a misaddressed username alias (should be
+                    // alias@<username>.<shared-domain>); bounce it rather than catch it for the admin.
+                    if (! isset($this->user) && $this->isUsernameOnSharedDomain()) {
+                        $this->error('5.1.1 Address does not exist. Username aliases use the format alias@username.'.$this->inboundAlias['domain']);
+                        exit(1);
+                    }
+
                     if (! isset($this->user) && ! empty(config('mailflusher.admin_username'))) {
                         $this->user = Username::where('username', config('mailflusher.admin_username'))->first()?->user;
                     }
@@ -270,6 +277,22 @@ class ReceiveEmail extends Command
         if ($alias && $alias->user->isVerifiedRecipient($this->senderFrom) && $this->parser->getHeader('X-MailFlusher-Dmarc-Allow')) {
             $alias->deactivate();
         }
+    }
+
+    /**
+     * Whether the inbound address is <username>@<shared-domain> for a username other than the admin's.
+     */
+    protected function isUsernameOnSharedDomain(): bool
+    {
+        if (! in_array($this->inboundAlias['domain'], config('mailflusher.all_domains'))) {
+            return false;
+        }
+
+        if ($this->inboundAlias['local_part'] === config('mailflusher.admin_username')) {
+            return false;
+        }
+
+        return Username::where('username', $this->inboundAlias['local_part'])->exists();
     }
 
     protected function handleReply($destination, $verifiedRecipient)

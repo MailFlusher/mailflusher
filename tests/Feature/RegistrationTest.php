@@ -194,6 +194,61 @@ class RegistrationTest extends TestCase
     }
 
     #[Test]
+    public function blacklist_env_override_is_merged_with_default_blacklist()
+    {
+        $overrides = [
+            'MAILFLUSHER_BLACKLIST' => 'customreserved,another',
+            'MAILFLUSHER_DKIM_SIGNING_KEY' => '',
+        ];
+        $original = [];
+
+        foreach ($overrides as $key => $value) {
+            $original[$key] = [getenv($key), $_ENV[$key] ?? null, $_SERVER[$key] ?? null];
+            putenv("{$key}={$value}");
+            $_ENV[$key] = $_SERVER[$key] = $value;
+        }
+
+        try {
+            $blacklist = (require config_path('mailflusher.php'))['blacklist'];
+        } finally {
+            foreach ($original as $key => [$env, $envConst, $serverConst]) {
+                putenv($env === false ? $key : "{$key}={$env}");
+                unset($_ENV[$key], $_SERVER[$key]);
+
+                if ($envConst !== null) {
+                    $_ENV[$key] = $envConst;
+                }
+
+                if ($serverConst !== null) {
+                    $_SERVER[$key] = $serverConst;
+                }
+            }
+        }
+
+        $this->assertContains('customreserved', $blacklist);
+        $this->assertContains('another', $blacklist);
+        $this->assertContains('mx', $blacklist);
+        $this->assertContains('www', $blacklist);
+        $this->assertSame(array_values(array_unique($blacklist)), $blacklist);
+    }
+
+    #[Test]
+    public function user_cannot_register_with_mx_username()
+    {
+        $response = $this->post('/register', [
+            'username' => 'mx',
+            'email' => 'mrunknown@example.com',
+            'email_confirmation' => 'mrunknown@example.com',
+            'password' => 'mypassword',
+            'terms' => true,
+        ]);
+
+        $response->assertSessionHasErrors(['username']);
+
+        $this->assertDatabaseMissing('usernames', ['username' => 'mx']);
+    }
+
+    #[Test]
     public function user_cannot_register_with_uppercase_blacklisted_username()
     {
         $response = $this->post('/register', [
