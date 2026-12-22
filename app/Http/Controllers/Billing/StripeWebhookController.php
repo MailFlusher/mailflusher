@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Notifications\Account\InvoicePaymentFailed;
 use App\Notifications\Account\SubscriptionEnded;
 use App\Services\PlanService;
+use Illuminate\Support\Facades\Log;
 use Laravel\Cashier\Http\Controllers\WebhookController;
 
 class StripeWebhookController extends WebhookController
@@ -23,15 +24,39 @@ class StripeWebhookController extends WebhookController
     }
 
     /**
-     * Subscription activated / plan changed. Stripe fires this on both initial
-     * checkout completion and subsequent plan changes via the customer portal.
-     * Also fires on dunning state transitions (active → past_due → unpaid).
+     * New subscription. Checkout can create it as already active, in which case
+     * Stripe may never send a subscription.updated, so the plan is granted here too.
+     *
+     * Other statuses are ignored: events can arrive out of order, and a late
+     * "incomplete" must not overwrite the state set by subscription.updated.
+     */
+    public function handleCustomerSubscriptionCreated(array $payload): void
+    {
+        parent::handleCustomerSubscriptionCreated($payload);
+
+        $stripeSubscription = $payload['data']['object'];
+
+        if (in_array($stripeSubscription['status'], ['active', 'trialing'])) {
+            $this->syncSubscription($stripeSubscription);
+        }
+    }
+
+    /**
+     * Subscription status or plan changed: incomplete → active, plan changes via
+     * the customer portal, and dunning transitions (active → past_due → unpaid).
      */
     public function handleCustomerSubscriptionUpdated(array $payload): void
     {
         parent::handleCustomerSubscriptionUpdated($payload);
 
-        $stripeSubscription = $payload['data']['object'];
+        $this->syncSubscription($payload['data']['object']);
+    }
+
+    /**
+     * Mirror the subscription onto the user and grant the matching plan if it is paid for.
+     */
+    private function syncSubscription(array $stripeSubscription): void
+    {
         $user = User::where('stripe_id', $stripeSubscription['customer'])->first();
 
         if (! $user) {
@@ -51,6 +76,11 @@ class StripeWebhookController extends WebhookController
         if (in_array($status, ['active', 'trialing'])) {
             $planName = $this->getPlanNameFromPriceId($priceId);
             if ($planName === 'free') {
+                Log::warning('Stripe subscription has a price that matches no plan; plan not granted.', [
+                    'price_id' => $priceId,
+                    'subscription_id' => $stripeSubscription['id'],
+                ]);
+
                 return;
             }
 

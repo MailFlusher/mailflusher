@@ -44,6 +44,34 @@ class PlanServiceTest extends TestCase
     }
 
     #[Test]
+    public function grant_plan_lifts_bandwidth_block_when_usage_fits_new_plan()
+    {
+        $this->user->update([
+            'plan' => 'free',
+            'bandwidth' => 22 * 1024 * 1024,
+            'reject_until' => now()->endOfMonth(),
+        ]);
+
+        $this->planService->grantPlan($this->user, 'pro', null, 'stripe_subscription');
+
+        $this->assertNull($this->user->fresh()->reject_until);
+    }
+
+    #[Test]
+    public function grant_plan_keeps_bandwidth_block_when_usage_exceeds_new_plan()
+    {
+        $this->user->update([
+            'plan' => 'free',
+            'bandwidth' => 250 * 1024 * 1024,
+            'reject_until' => now()->addDays(5),
+        ]);
+
+        $this->planService->grantPlan($this->user, 'standard', null, 'stripe_subscription');
+
+        $this->assertNotNull($this->user->fresh()->reject_until);
+    }
+
+    #[Test]
     public function trial_grant_sets_trial_fields_and_flips_has_used_trial()
     {
         $this->travelTo(now()->startOfMinute());

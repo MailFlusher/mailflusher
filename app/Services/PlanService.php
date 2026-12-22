@@ -67,6 +67,12 @@ class PlanService
 
             $user->update($attributes);
 
+            // reject_until is set until month end when the old plan's bandwidth runs out,
+            // so it has to be lifted here or the upgraded user keeps bouncing mail.
+            if ($user->reject_until !== null && ! $user->hasReachedBandwidthLimit()) {
+                $user->update(['reject_until' => null]);
+            }
+
             PlanGrant::create([
                 'user_id' => $user->id,
                 'plan' => $plan,

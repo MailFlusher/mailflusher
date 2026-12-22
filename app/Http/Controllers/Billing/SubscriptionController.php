@@ -47,7 +47,7 @@ class SubscriptionController extends Controller
 
     public function success(Request $request)
     {
-        // Plan activation is owned by the Stripe webhook (handleCustomerSubscriptionUpdated).
+        // Plan activation is owned by the Stripe webhook (customer.subscription.created / updated).
         // This endpoint is just the user-facing thank-you redirect; doing the work
         // here too would race with the webhook and bypass PlanService audit logging.
         return redirect()->route('subscription.index')

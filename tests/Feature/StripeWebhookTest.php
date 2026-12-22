@@ -7,6 +7,7 @@ use App\Models\Alias;
 use App\Notifications\Account\InvoicePaymentFailed;
 use App\Notifications\Account\SubscriptionEnded;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
@@ -243,5 +244,104 @@ class StripeWebhookTest extends TestCase
 
         $this->user->update(['stripe_status' => 'past_due']);
         $this->assertTrue($this->user->fresh()->hasPastDuePayment());
+    }
+
+    #[Test]
+    public function subscription_created_active_grants_plan_via_plan_service()
+    {
+        $this->controller->handleCustomerSubscriptionCreated($this->subscriptionPayload());
+
+        $this->user->refresh();
+
+        $this->assertSame('pro', $this->user->plan);
+        $this->assertNull($this->user->plan_expires_at);
+        $this->assertSame('sub_test', $this->user->stripe_subscription_id);
+        $this->assertSame('active', $this->user->stripe_status);
+
+        $this->assertDatabaseHas('plan_grants', [
+            'user_id' => $this->user->id,
+            'plan' => 'pro',
+            'source' => 'stripe_subscription:price_pro_test',
+            'ends_at' => null,
+        ]);
+        $this->assertDatabaseHas('subscriptions', [
+            'user_id' => $this->user->id,
+            'stripe_id' => 'sub_test',
+            'stripe_status' => 'active',
+        ]);
+    }
+
+    #[Test]
+    public function subscription_created_during_trial_clears_plan_expiry()
+    {
+        $this->user->update([
+            'plan' => 'pro',
+            'plan_expires_at' => now()->addDays(5),
+            'trial_ends_at' => now()->addDays(5),
+            'has_used_trial' => true,
+        ]);
+
+        $this->controller->handleCustomerSubscriptionCreated($this->subscriptionPayload());
+
+        $this->user->refresh();
+
+        $this->assertSame('pro', $this->user->plan);
+        $this->assertNull($this->user->plan_expires_at);
+        $this->assertNull($this->user->trial_ends_at);
+    }
+
+    #[Test]
+    public function subscription_created_incomplete_does_not_grant_plan()
+    {
+        $this->user->update(['plan' => 'free']);
+
+        $this->controller->handleCustomerSubscriptionCreated(
+            $this->subscriptionPayload(['status' => 'incomplete'])
+        );
+
+        $this->user->refresh();
+
+        $this->assertSame('free', $this->user->plan);
+        $this->assertNull($this->user->stripe_subscription_id);
+        $this->assertDatabaseMissing('plan_grants', ['user_id' => $this->user->id]);
+    }
+
+    #[Test]
+    public function late_incomplete_subscription_created_does_not_overwrite_active_state()
+    {
+        // Stripe does not guarantee event order.
+        $this->controller->handleCustomerSubscriptionUpdated($this->subscriptionPayload());
+        $this->controller->handleCustomerSubscriptionCreated(
+            $this->subscriptionPayload(['status' => 'incomplete'])
+        );
+
+        $this->user->refresh();
+
+        $this->assertSame('pro', $this->user->plan);
+        $this->assertSame('active', $this->user->stripe_status);
+    }
+
+    #[Test]
+    public function unknown_price_does_not_grant_plan_and_logs_warning()
+    {
+        Log::spy();
+        $this->user->update(['plan' => 'free']);
+
+        $this->controller->handleCustomerSubscriptionCreated($this->subscriptionPayload([
+            'items' => ['data' => [[
+                'id' => 'si_test',
+                'price' => ['id' => 'price_unknown', 'product' => 'prod_test'],
+                'quantity' => 1,
+            ]]],
+        ]));
+
+        $this->assertSame('free', $this->user->fresh()->plan);
+
+        Log::shouldHaveReceived('warning')->once()->withArgs(
+            fn ($message, $context) => $context === [
+                'price_id' => 'price_unknown',
+                'subscription_id' => 'sub_test',
+            ]
+        );
     }
 }
