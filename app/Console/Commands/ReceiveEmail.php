@@ -103,6 +103,10 @@ class ReceiveEmail extends Command
             foreach ($inboundAliases as $inboundAlias) {
 
                 $this->inboundAlias = $inboundAlias;
+
+                // Each recipient is resolved on its own and must never inherit the previous one's user.
+                $this->user = null;
+                $aliasable = null;
                 // Check if VERP bounce
                 if (substr($this->inboundAlias['email'], 0, 2) === 'b_') {
                     if ($outboundMessageId = $this->getIdFromVerp($this->inboundAlias['email'])) {
@@ -190,9 +194,16 @@ class ReceiveEmail extends Command
                     }
 
                     // Mail to <username>@<shared-domain> is a misaddressed username alias (should be
-                    // alias@<username>.<shared-domain>); bounce it rather than catch it for the admin.
+                    // alias@<username>.<shared-domain>); reject it rather than catch it for the admin.
+                    // The reply is the generic one so it does not reveal that the username exists.
                     if (! isset($this->user) && $this->isUsernameOnSharedDomain()) {
-                        $this->error('5.1.1 Address does not exist. Username aliases use the format alias@username.'.$this->inboundAlias['domain']);
+                        // A bounce fails the delivery for every recipient of the message,
+                        // so with several recipients this one is skipped instead.
+                        if ($inboundAliases->count() > 1) {
+                            continue;
+                        }
+
+                        $this->error('5.1.1 Address does not exist.');
                         exit(1);
                     }
 
@@ -288,7 +299,7 @@ class ReceiveEmail extends Command
             return false;
         }
 
-        if ($this->inboundAlias['local_part'] === config('mailflusher.admin_username')) {
+        if (strtolower($this->inboundAlias['local_part']) === strtolower((string) config('mailflusher.admin_username'))) {
             return false;
         }
 

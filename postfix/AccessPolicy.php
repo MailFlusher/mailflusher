@@ -80,7 +80,6 @@ try {
     define('ACTION_REJECT', $_ENV['ACTION_REJECT'] ?? '552 5.2.2 User over quota');
     define('ACTION_DEFER', $_ENV['ACTION_DEFER'] ?? '452 4.2.2 User over quota');
     define('ACTION_DEFER_NEW', $_ENV['ACTION_DEFER_NEW'] ?? '450 4.2.1 User over quota');
-    define('ACTION_USERNAME_ON_SHARED_DOMAIN', $_ENV['ACTION_USERNAME_ON_SHARED_DOMAIN'] ?? '550 5.1.1 Address does not exist. Username aliases use the format alias@username.domain');
 
     $args = getArgs();
 
@@ -197,9 +196,10 @@ try {
     if ($noAliasExists && $aliasHasSharedDomain) {
         $aliasBaseLocalPart = before($aliasLocalPart, '+');
 
-        // <username>@<shared-domain> is a misaddressed username alias, reject it instead of letting the admin catch-all take it
+        // <username>@<shared-domain> is a misaddressed username alias, reject it instead of letting the admin catch-all take it.
+        // The reply is the same as for any unknown address so it does not reveal that the username exists.
         if ($aliasBaseLocalPart !== strtolower((string) $adminUsername) && Database::table('usernames')->where('username', $aliasBaseLocalPart)->exists()) {
-            sendAction(ACTION_USERNAME_ON_SHARED_DOMAIN);
+            sendAction(ACTION_DOES_NOT_EXIST);
         } elseif ($adminUsername && $aliasDomain === ($allDomains[0] ?? null)) {
             // If admin username is set and the domain matches the primary domain, allow catch-all for admin
             $adminCatchAll = Database::table('usernames')

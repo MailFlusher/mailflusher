@@ -7,10 +7,16 @@ use App\Notifications\Account\InvoicePaymentFailed;
 use App\Notifications\Account\SubscriptionEnded;
 use App\Services\PlanService;
 use Illuminate\Support\Facades\Log;
+use Laravel\Cashier\Cashier;
 use Laravel\Cashier\Http\Controllers\WebhookController;
 
 class StripeWebhookController extends WebhookController
 {
+    /**
+     * Age in seconds after which an event is treated as a retried delivery whose payload may be out of date.
+     */
+    private const STALE_EVENT_SECONDS = 300;
+
     public function __construct(protected PlanService $planService)
     {
         // Fail closed if the webhook secret is missing — Cashier's parent only
@@ -29,9 +35,23 @@ class StripeWebhookController extends WebhookController
      *
      * Other statuses are ignored: events can arrive out of order, and a late
      * "incomplete" must not overwrite the state set by subscription.updated.
+     *
+     * Stripe retries failed deliveries for days, so an old event is checked against
+     * the subscription's current state first. Otherwise a retry that arrives after
+     * a cancellation would grant the plan again, with nothing left to expire it.
      */
     public function handleCustomerSubscriptionCreated(array $payload): void
     {
+        if ($this->isStale($payload)) {
+            $current = $this->retrieveSubscription($payload['data']['object']['id']);
+
+            if (! in_array($current['status'] ?? null, ['active', 'trialing'])) {
+                return;
+            }
+
+            $payload['data']['object'] = $current;
+        }
+
         parent::handleCustomerSubscriptionCreated($payload);
 
         $stripeSubscription = $payload['data']['object'];
@@ -50,6 +70,24 @@ class StripeWebhookController extends WebhookController
         parent::handleCustomerSubscriptionUpdated($payload);
 
         $this->syncSubscription($payload['data']['object']);
+    }
+
+    /**
+     * Whether the event was created long enough ago that it must be a retried delivery.
+     */
+    private function isStale(array $payload): bool
+    {
+        return isset($payload['created']) && now()->getTimestamp() - (int) $payload['created'] > self::STALE_EVENT_SECONDS;
+    }
+
+    /**
+     * The subscription as Stripe has it right now.
+     *
+     * @return array<string, mixed>
+     */
+    protected function retrieveSubscription(string $id): array
+    {
+        return Cashier::stripe()->subscriptions->retrieve($id)->toArray();
     }
 
     /**

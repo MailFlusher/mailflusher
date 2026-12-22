@@ -14,6 +14,7 @@ use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Redis;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
@@ -693,6 +694,69 @@ class ReceiveEmailTest extends TestCase
         $this->assertFalse($isUsernameOnSharedDomain('ebay', 'mailflusher.com'));
         $this->assertFalse($isUsernameOnSharedDomain('mrunknown', 'mrunknown.mailflusher.com'));
         $this->assertFalse($isUsernameOnSharedDomain('mrunknown', 'example.com'));
+    }
+
+    #[Test]
+    public function it_treats_admin_username_case_insensitively_on_shared_domain()
+    {
+        $this->createUser('kaktus');
+
+        config(['mailflusher.admin_username' => 'Kaktus']);
+
+        $isUsernameOnSharedDomain = (function () {
+            $this->inboundAlias = ['local_part' => 'kaktus', 'domain' => 'mailflusher.com'];
+
+            return $this->isUsernameOnSharedDomain();
+        })->call(new ReceiveEmail);
+
+        $this->assertFalse($isUsernameOnSharedDomain);
+    }
+
+    #[Test]
+    public function it_skips_username_on_shared_domain_without_bouncing_other_recipients()
+    {
+        Mail::fake();
+
+        // The rate limiter is the only part of this path that needs Redis.
+        Redis::shouldReceive('throttle')->andReturn(new class
+        {
+            public function allow(int $maxLocks): static
+            {
+                return $this;
+            }
+
+            public function every(int $seconds): static
+            {
+                return $this;
+            }
+
+            public function then(callable $callback, ?callable $failure = null): mixed
+            {
+                return $callback();
+            }
+        });
+
+        $this->createUser('kaktus');
+
+        $this->artisan(
+            'mailflusher:receive-email',
+            [
+                'file' => base_path('tests/emails/email_multiple_recipients.eml'),
+                '--sender' => 'will@anonaddy.com',
+                '--recipient' => ['ebay@mrunknown.mailflusher.com', 'kaktus@mailflusher.com'],
+                '--local_part' => ['ebay', 'kaktus'],
+                '--extension' => ['', ''],
+                '--domain' => ['mrunknown.mailflusher.com', 'mailflusher.com'],
+                '--size' => '1217',
+            ]
+        )->assertExitCode(0);
+
+        $this->assertDatabaseHas('aliases', ['email' => 'ebay@mrunknown.mailflusher.com']);
+        // The misaddressed recipient must not be delivered under the first recipient's account.
+        $this->assertDatabaseMissing('aliases', ['email' => 'kaktus@mailflusher.com']);
+        $this->assertEquals(1, $this->user->aliases()->count());
+
+        Mail::assertQueued(ForwardEmail::class, 1);
     }
 
     #[Test]

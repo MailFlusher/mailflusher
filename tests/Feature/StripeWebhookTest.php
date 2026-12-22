@@ -6,6 +6,7 @@ use App\Http\Controllers\Billing\StripeWebhookController;
 use App\Models\Alias;
 use App\Notifications\Account\InvoicePaymentFailed;
 use App\Notifications\Account\SubscriptionEnded;
+use App\Services\PlanService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
@@ -314,6 +315,59 @@ class StripeWebhookTest extends TestCase
         $this->controller->handleCustomerSubscriptionCreated(
             $this->subscriptionPayload(['status' => 'incomplete'])
         );
+
+        $this->user->refresh();
+
+        $this->assertSame('pro', $this->user->plan);
+        $this->assertSame('active', $this->user->stripe_status);
+    }
+
+    /**
+     * A controller whose view of Stripe's current subscription state is fixed, so no API call is made.
+     */
+    protected function controllerSeeingStripeStatus(string $status): StripeWebhookController
+    {
+        $current = $this->subscriptionPayload(['status' => $status])['data']['object'];
+
+        return new class(app(PlanService::class), $current) extends StripeWebhookController
+        {
+            public function __construct(PlanService $planService, private array $current)
+            {
+                parent::__construct($planService);
+            }
+
+            protected function retrieveSubscription(string $id): array
+            {
+                return $this->current;
+            }
+        };
+    }
+
+    #[Test]
+    public function retried_subscription_created_does_not_regrant_plan_after_cancellation()
+    {
+        $this->user->update(['plan' => 'free']);
+
+        $payload = $this->subscriptionPayload();
+        $payload['created'] = now()->subHours(6)->getTimestamp();
+
+        $this->controllerSeeingStripeStatus('canceled')->handleCustomerSubscriptionCreated($payload);
+
+        $this->user->refresh();
+
+        $this->assertSame('free', $this->user->plan);
+        $this->assertNull($this->user->stripe_subscription_id);
+        $this->assertDatabaseMissing('subscriptions', ['stripe_id' => 'sub_test']);
+        $this->assertDatabaseMissing('plan_grants', ['user_id' => $this->user->id]);
+    }
+
+    #[Test]
+    public function retried_subscription_created_grants_plan_when_still_active()
+    {
+        $payload = $this->subscriptionPayload();
+        $payload['created'] = now()->subHours(6)->getTimestamp();
+
+        $this->controllerSeeingStripeStatus('active')->handleCustomerSubscriptionCreated($payload);
 
         $this->user->refresh();
 
