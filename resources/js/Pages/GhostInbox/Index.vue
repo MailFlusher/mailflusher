@@ -5,10 +5,12 @@
     <!-- Paywall -->
     <div v-if="!canUseGhostInbox" class="max-w-3xl mx-auto">
       <div
-        class="rounded-lg border border-indigo-200 bg-gradient-to-br from-indigo-50 to-cyan-50 p-8 text-center"
+        class="rounded-lg border border-indigo-200 bg-gradient-to-br from-indigo-50 to-cyan-50 dark:from-indigo-900/20 dark:to-cyan-900/20 dark:border-indigo-800 p-8 text-center"
       >
-        <h1 class="text-2xl font-bold text-grey-900 mb-2">Ghost Inbox is a Pro feature</h1>
-        <p class="text-grey-700 mb-6">
+        <h1 class="text-2xl font-bold text-grey-900 dark:text-white mb-2">
+          Ghost Inbox is a Pro feature
+        </h1>
+        <p class="text-grey-700 dark:text-grey-200 mb-6">
           Put any alias in "ghost mode" and incoming mail is encrypted with your vault key and
           stored in-browser only. It never forwards to your real inbox.
         </p>
@@ -23,9 +25,13 @@
 
     <!-- Vault not set up -->
     <div v-else-if="!hasGhostVault" class="max-w-3xl mx-auto">
-      <div class="rounded-lg border border-amber-200 bg-amber-50 p-8 text-center">
-        <h1 class="text-2xl font-bold text-grey-900 mb-2">Set up your vault first</h1>
-        <p class="text-grey-700 mb-6">
+      <div
+        class="rounded-lg border border-yellow-200 bg-yellow-50 dark:border-yellow-700 dark:bg-grey-900 p-8 text-center"
+      >
+        <h1 class="text-2xl font-bold text-grey-900 dark:text-white mb-2">
+          Set up your vault first
+        </h1>
+        <p class="text-grey-700 dark:text-grey-200 mb-6">
           You need to generate a Ghost Inbox vault before you can store or read ghost-mode emails.
         </p>
         <Link
@@ -447,7 +453,7 @@ const openEmail = async email => {
     attachments.value = rendered.attachments || []
   } catch (e) {
     decryptError.value = e.message || 'Decryption failed.'
-  }yes
+  }
   decryptLoading.value = false
 }
 
